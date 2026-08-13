@@ -1,0 +1,8 @@
+{
+    "functions": {
+        "api/ask.js": {
+            "memory": 128,
+            "maxDuration": 30
+        }
+    }
+}

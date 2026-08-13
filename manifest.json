@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Ask AI",
+  "version": "1.0",
+  "description": "Highlight text and ask AI in a side panel",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["<all_urls>", "https://api.openai.com/*", "https://api.groq.com/*"],
+  
+  "action": {
+    "default_title": "Ask AI"
+  },
+
+  "background": {
+    "service_worker": "background.js"
+  },
+
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "css": ["style.css"]
+    }
+  ],
+
+  "web_accessible_resources": [
+    {
+      "resources": ["panel.html", "panel.js", "style.css"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
