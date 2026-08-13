@@ -1,100 +1,88 @@
-# Project Overview
-This project, **Ask AI**, is designed to leverage artificial intelligence to provide answers, insights, and automated responses to user queries in a conversational manner.
+# Ask AI — A Cross-Website Context Layer for LLMs
 
-# Problem Statement
-In today's fast-paced digital world, users often find it challenging to sift through vast amounts of data to find precise answers. Ask AI solves this problem by providing an intelligent interface that can understand and respond to user questions efficiently.
+**Ask AI** is a Chrome extension that lets you ask context-aware questions on top of any website — without breaking your flow or losing your place in a long conversation.
 
-# Key Features
-- Conversational AI interface
-- High accuracy in response generation
-- Real-time data processing
-- Easy integration with other systems
-- User-friendly interface
+---
 
-# Tech Stack
-- **Frontend:** React, Bootstrap
-- **Backend:** Node.js, Express
-- **Database:** MongoDB
-- **Deployment:** Docker, AWS
+## The Problem
 
-# How It Works (High-Level Flow)
-1. User submits a query through the interface.
-2. The query is processed by the backend server.
-3. AI algorithms analyze the question and fetch the appropriate data from the database.
-4. The response is sent back to the frontend for display to the user.
+Long conversations with LLMs come with a familiar tradeoff:
 
-# Detailed Folder Structure
-```
-ask-ai/
-├── client/          # Frontend application
-│   ├── src/        # Source files
-│   ├── public/     # Static files
-├── server/         # Backend application
-│   ├── controllers/ # Request handling
-│   ├── models/      # Database models
-│   ├── routes/      # API routes
-│   ├── config/      # Configuration files
-├── docs/           # Documentation
-├── tests/          # Test files
-├── docker/         # Docker configuration
-└── README.md       # Project documentation
-```
-- **client/**: Contains the entire frontend application including source files and static assets.
-- **server/**: Contains the backend application files, including controllers for handling requests, models for database interactions, and routes for API management.
-- **docs/**: Documentation related files.
-- **tests/**: All testing-related files to ensure code quality.
-- **docker/**: Docker configurations and deployment scripts.
+- **Ask a follow-up in the same chat** → the thread gets cluttered and hard to navigate.
+- **Start a new chat** → you lose all the context you had built up.
 
-# Setup & Installation Steps
-1. Clone the repository:
-   ```
-   git clone https://github.com/tanishka470/ask-ai.git
-   cd ask-ai
-   ```
-2. Install dependencies:
-   - For client:
-     ```
-     cd client
-     npm install
-     ```
-   - For server:
-     ```
-     cd server
-     npm install
-     ```
-3. Start the application:
-   - For client:
-     ```
-     npm start
-     ```
-   - For server:
-     ```
-     node index.js
-     ```
+This friction shows up constantly when studying with LLMs, reading long articles, or watching video content and wanting to ask a quick doubt without derailing your current context.
 
-# Environment Variables
-```
-DATABASE_URL=your_database_url
-API_KEY=your_api_key
-PORT=your_port
+**Ask AI** is an attempt to solve this by making context portable — letting you highlight, ask, and get answers grounded in whatever you're currently looking at, on any site.
+
+---
+
+## How It Works
+
+1. **Select** — Highlight any text on a webpage (an LLM chat, an article, a video transcript).
+2. **Extract** — The extension pulls relevant context from the page using DOM parsing, with source-aware logic:
+   - **LLM chats** → full conversation parsing
+   - **YouTube** → timestamp + transcript cues
+   - **Articles** → DOM blocks + heading inference
+3. **Ask** — Your question, along with the extracted context, is structured into a clean, bounded prompt.
+4. **Route** — The query is sent to your LLM of choice:
+   - **ChatGPT** — answered in-panel via API
+   - **Claude / Gemini / Perplexity** — prefilled handoff to the respective platform
+
+A `MutationObserver` keeps track of dynamic page content, and a rolling context window (last *N* turns) keeps prompts relevant without ballooning in size.
+
+---
+
+## Tech Stack
+
+- **Extension:** Chrome Extension APIs, JavaScript
+- **Context Extraction:** DOM Parsing, MutationObserver
+- **Integration:** Multi-provider LLM routing (ChatGPT, Claude, Gemini, Perplexity)
+
+---
+
+## Project Status
+
+This is an active, evolving project — not a finished product.
+
+**What works well:**
+- Reliable context extraction from LLM chats, articles, and YouTube
+- Clean prompt construction from extracted context
+- Multi-provider routing across major LLMs
+
+**What I'm still working on:**
+- Context extraction can be noisy — more captured context doesn't always mean a better answer.
+- Relevance *selection* (picking the right slice of context) is proving harder than the extraction itself.
+- DOM-based approaches are inherently fragile across differently structured sites.
+
+The current focus is on improving **context ranking and precision** rather than just collecting more of it.
+
+---
+
+## Backstory
+
+This project actually started as a smaller, ChatGPT-only prototype: a floating assistant that read the current conversation via the DOM and simulated user input to ask follow-ups without breaking flow. It worked — right up until ChatGPT shipped a native "Ask ChatGPT" feature solving the same problem.
+
+Rather than stop there, I reframed the idea more broadly: *what if this worked across the entire web, not just one chat interface?* That reframing became Ask AI. Partway through building it, Google shipped "Ask Gemini" — a similar idea, at platform scale.
+
+Getting "scooped" twice was a good, humbling lesson: the underlying problem (context is the hardest part of working with LLMs) was real and worth solving, even if the specific UI-layer approach won't outcompete a native platform feature. The interesting work now is in the context-selection problem itself.
+
+---
+
+## Setup
+
+```bash
+git clone https://github.com/poornimajoshi24/ask-ai.git
+cd ask-ai
 ```
 
-# Usage Examples
-- **CLI Example:** `node cli.js 'Your question here'`
-- **Web Example:** Visit the web application at `http://localhost:3000` and enter your query in the provided input box.
+1. Open `chrome://extensions` in Chrome
+2. Enable **Developer mode**
+3. Click **Load unpacked** and select the `ask-ai` folder
+4. Copy `config.example.js` to `config.js` and add your API key(s)
 
+---
 
+## License
 
-# API Endpoints
-- `GET /api/answers`: Fetches answers for a given query.
-- `POST /api/ask`: Submits a question to the AI and retrieves the response.
-
-# Contributing Guidelines
-We welcome contributions! Please follow these steps:
-1. Fork the repository.
-2. Create a new branch for your feature.
-3. Make your changes and commit them.
-4. Push your branch and create a pull request.
-
-# License
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for more details.
+This project is licensed under the MIT License. See [LICENSE](./LICENSE) for details.
