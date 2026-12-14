@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ask AI settings</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <main>
+    <header>
+      <img src="icons/icon128.png" alt="" width="44" height="44" />
+      <div>
+        <h1>Ask AI settings</h1>
+        <p>Highlight text on any page, click <strong>Ask AI</strong>, and get an answer that uses the page as context.</p>
+      </div>
+    </header>
+
+    <form id="settings">
+      <section>
+        <h2>AI provider</h2>
+        <label for="apiKey">API key</label>
+        <div class="row">
+          <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_... (Groq) or sk-... (OpenAI)" />
+          <button type="button" id="toggleKey" class="ghost">Show</button>
+        </div>
+        <p class="hint" id="detected">Groq keys are free at <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com</a>. OpenAI keys start with <code>sk-</code>.</p>
+
+        <label for="model">Model <span class="optional">(optional)</span></label>
+        <input id="model" type="text" spellcheck="false" placeholder="Default: openai/gpt-oss-120b on Groq, gpt-4o-mini on OpenAI" />
+
+        <details>
+          <summary>Custom endpoint</summary>
+          <label for="baseUrl">OpenAI-compatible chat completions URL</label>
+          <input id="baseUrl" type="url" spellcheck="false" placeholder="https://example.com/v1/chat/completions" />
+          <p class="hint">Leave empty to use Groq or OpenAI based on your key.</p>
+        </details>
+      </section>
+
+      <section>
+        <h2>Images with answers</h2>
+        <label class="check">
+          <input id="showImages" type="checkbox" />
+          <span>Show reference images from Wikipedia<br /><small>Sends a short search phrase (from your question) to Wikipedia.</small></span>
+        </label>
+        <label class="check">
+          <input id="aiImages" type="checkbox" />
+          <span>Also generate an AI image for each answer<br /><small>OpenAI keys only. Costs about $0.04 per image on your OpenAI account.</small></span>
+        </label>
+      </section>
+
+      <div class="actions">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" id="test" class="ghost">Test connection</button>
+        <span id="status" role="status" aria-live="polite"></span>
+      </div>
+
+      <p class="privacy">Your key is stored only in this browser (<code>chrome.storage.local</code>) and is sent only to the AI provider. Web pages never see it.</p>
+    </form>
+  </main>
+  <script src="options.js"></script>
+</body>
+</html>
