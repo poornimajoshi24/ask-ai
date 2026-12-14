@@ -2,7 +2,7 @@ let askButton;
 let currentSelection = "";
 let currentContext = "";
 let selectedAnchorElement = null;
-let activeProvider = "chatgpt";
+let activeProvider = "here";
 let escapeHandlerAttached = false;
 let conversationHistory = [];
 let selectionUiGuardsAttached = false;
@@ -17,9 +17,47 @@ const MAX_FINAL_PROMPT_CHARS = 18000;
 const MAX_VIDEO_CONTEXT_CHARS = 5000;
 const MAX_VISUAL_QUERY_CHARS = 120;
 const VISUAL_AID_LIMIT = 3;
-const AI_VISUAL_PROVIDER_NAME = "OpenAI";
-const AI_VISUAL_SEED = 42;
-let cachedProviderInfo = null;
+let extensionStatus = null; // { hasKey, providerName, model, showImages, aiImages } from the background
+
+// All extension UI lives in a closed shadow root, so page CSS can't break it
+// and page scripts can't read it.
+let uiHost = null;
+let uiRoot = null;
+
+const UI_STYLES = `
+    :host { all: initial; }
+    * { box-sizing: border-box; }
+    .answer { font-size: 14px; line-height: 1.55; color: #111827; }
+    .answer h3, .answer h4, .answer h5, .answer h6 { margin: 14px 0 6px; font-size: 15px; line-height: 1.3; color: #0f172a; }
+    .answer h3:first-child, .answer h4:first-child, .answer p:first-child { margin-top: 0; }
+    .answer p { margin: 0 0 10px; }
+    .answer ul, .answer ol { margin: 0 0 10px; padding-left: 20px; }
+    .answer li { margin: 3px 0; }
+    .answer code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; background: #eef2f7; padding: 1px 5px; border-radius: 6px; }
+    .answer pre { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 12px; overflow-x: auto; margin: 0 0 10px; }
+    .answer pre code { background: none; color: inherit; padding: 0; }
+    .answer blockquote { margin: 0 0 10px; padding-left: 10px; border-left: 3px solid #cbd5e1; color: #475569; }
+    .answer a { color: #2563eb; }
+    button:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+`;
+
+function getUiRoot() {
+    if (uiRoot && uiHost && uiHost.isConnected) {
+        return uiRoot;
+    }
+    uiHost = document.createElement("ask-ai-root");
+    uiHost.style.cssText = "all: initial; position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 2147483647;";
+    uiRoot = uiHost.attachShadow({ mode: "closed" });
+    const style = document.createElement("style");
+    style.textContent = UI_STYLES;
+    uiRoot.appendChild(style);
+    (document.body || document.documentElement).appendChild(uiHost);
+    return uiRoot;
+}
+
+function getPanel() {
+    return uiRoot ? uiRoot.getElementById("ask-ai-panel") : null;
+}
 
 function isExtensionRuntimeAvailable() {
     return typeof chrome !== "undefined" && !!chrome.runtime && typeof chrome.runtime.sendMessage === "function";
@@ -56,12 +94,18 @@ const SITE_PROFILES = [
     { kind: "llm-chat", name: "Perplexity", hosts: ["perplexity.ai", "www.perplexity.ai"] }
 ];
 
+// "here" answers inside the panel with your API key; the others open that site with your question.
+// queryUrl: the site accepts the prompt in the address (?q=). Gemini doesn't, so it relies on the clipboard.
 const PROVIDERS = {
-    chatgpt: { label: "ChatGPT", color: "#0f766e", siteUrl: "https://chatgpt.com" },
-    claude: { label: "Claude", color: "#b45309", siteUrl: "https://claude.ai/new" },
+    here: { label: "Answer here", color: "#18181b" },
+    chatgpt: { label: "ChatGPT", color: "#0f766e", siteUrl: "https://chatgpt.com", queryUrl: "https://chatgpt.com/?q=" },
+    claude: { label: "Claude", color: "#b45309", siteUrl: "https://claude.ai/new", queryUrl: "https://claude.ai/new?q=" },
     gemini: { label: "Gemini", color: "#1d4ed8", siteUrl: "https://gemini.google.com/app" },
-    perplexity: { label: "Perplexity", color: "#0f172a", siteUrl: "https://www.perplexity.ai" }
+    perplexity: { label: "Perplexity", color: "#0f172a", siteUrl: "https://www.perplexity.ai", queryUrl: "https://www.perplexity.ai/search?q=" }
 };
+
+// Very long addresses get rejected by some sites, so long prompts go through the clipboard only.
+const MAX_QUERY_URL_LENGTH = 6000;
 
 document.addEventListener("mouseup", (event) => {
     if (isInsideExtensionUi(event.target)) {
@@ -103,12 +147,8 @@ function isInsideExtensionUi(target) {
         return false;
     }
 
-    const panel = document.getElementById("ask-ai-panel");
-    if (panel && panel.contains(target)) {
-        return true;
-    }
-
-    return !!(askButton && (target === askButton || askButton.contains(target)));
+    // Events from inside the shadow root are re-targeted to its host element.
+    return !!(uiHost && (target === uiHost || uiHost.contains(target)));
 }
 
 function showAskButton() {
@@ -122,7 +162,13 @@ function showAskButton() {
     const rect = selection.getRangeAt(0).getBoundingClientRect();
 
     askButton = document.createElement("button");
-    askButton.innerHTML = '<span style="font-size:14px;">✦</span><span>Ask AI</span>';
+    askButton.type = "button";
+    const star = document.createElement("span");
+    star.style.fontSize = "14px";
+    star.textContent = "✦";
+    const label = document.createElement("span");
+    label.textContent = "Ask AI";
+    askButton.append(star, label);
 
     const buttonWidth = 126;
     const buttonHeight = 40;
@@ -153,7 +199,7 @@ function showAskButton() {
     askButton.style.alignItems = "center";
     askButton.style.justifyContent = "center";
     askButton.style.gap = "8px";
-    askButton.style.backdropFilter = "blur(10px)";
+    askButton.style.fontFamily = "Segoe UI, system-ui, sans-serif";
 
     askButton.style.top = `${top}px`;
     askButton.style.left = `${left}px`;
@@ -168,7 +214,7 @@ function showAskButton() {
         openPanel();
     };
 
-    document.body.appendChild(askButton);
+    getUiRoot().appendChild(askButton);
 }
 
 function removeAskButton() {
@@ -913,24 +959,6 @@ function buildAiVisualPrompt(query, answerText) {
     return truncateText(merged || query, 140);
 }
 
-function buildAiGeneratedVisualAid(query, answerText) {
-    const conceptPrompt = buildAiVisualPrompt(query, answerText);
-    if (!conceptPrompt) {
-        return null;
-    }
-
-    const imageUrl = "https://image.pollinations.ai/prompt/"
-        + encodeURIComponent(`Educational diagram, clear simple explanation style, ${conceptPrompt}`)
-        + `?width=768&height=512&seed=${AI_VISUAL_SEED}&nologo=true`;
-
-    return {
-        title: "AI-generated concept visual",
-        imageUrl,
-        pageUrl: "https://pollinations.ai",
-        kind: "ai-generated-fallback"
-    };
-}
-
 async function requestBackgroundAIImage(conceptPrompt) {
     const response = await sendRuntimeMessage({ type: "GENERATE_AI_IMAGE", prompt: conceptPrompt });
     if (!response || !response.ok || !response.imageDataUrl) {
@@ -940,91 +968,96 @@ async function requestBackgroundAIImage(conceptPrompt) {
     return response.imageDataUrl;
 }
 
-async function getAIProviderInfo() {
-    if (cachedProviderInfo) {
-        return cachedProviderInfo;
+async function getExtensionStatus(refresh = false) {
+    if (extensionStatus && !refresh) {
+        return extensionStatus;
     }
 
-    const response = await sendRuntimeMessage({ type: "GET_AI_PROVIDER_INFO" });
-    if (!response || !response.ok) {
-        cachedProviderInfo = { providerName: "unknown", supportsNativeImages: false };
-        return cachedProviderInfo;
-    }
-
-    cachedProviderInfo = {
-        providerName: response.providerName || "unknown",
-        supportsNativeImages: !!response.supportsNativeImages
-    };
-    return cachedProviderInfo;
+    const response = await sendRuntimeMessage({ type: "GET_STATUS" });
+    extensionStatus = response && response.ok
+        ? response
+        : { hasKey: false, providerName: "", model: "", showImages: false, aiImages: false };
+    return extensionStatus;
 }
 
-async function buildAiGeneratedVisualAidSmart(query, answerText) {
+/** Only an OpenAI key with "AI images" turned on in settings generates an image (it costs money). */
+async function buildAiGeneratedVisualAid(query, answerText) {
+    const status = await getExtensionStatus();
+    if (!status.aiImages) {
+        return null;
+    }
+
     const conceptPrompt = buildAiVisualPrompt(query, answerText);
     if (!conceptPrompt) {
         return null;
     }
 
-    const providerInfo = await getAIProviderInfo();
-
-    if (!providerInfo.supportsNativeImages) {
-        return buildAiGeneratedVisualAid(query, answerText);
-    }
-
-    const backgroundImage = await requestBackgroundAIImage(`Educational concept diagram, simple teaching style: ${conceptPrompt}`);
-    if (backgroundImage) {
-        return {
-            title: "AI-generated concept visual",
-            imageUrl: backgroundImage,
-            pageUrl: "https://platform.openai.com/docs/guides/image-generation",
-            kind: "ai-generated"
-        };
-    }
-
-    return buildAiGeneratedVisualAid(query, answerText);
+    const imageUrl = await requestBackgroundAIImage(`Educational concept diagram, simple teaching style: ${conceptPrompt}`);
+    return imageUrl
+        ? { title: "AI-generated concept visual", imageUrl, pageUrl: "https://platform.openai.com/docs/guides/image-generation", kind: "ai-generated" }
+        : null;
 }
 
+function isSafeImageUrl(url) {
+    return /^https:\/\//i.test(url || "") || /^data:image\/(png|jpeg|webp);base64,/i.test(url || "");
+}
+
+function isSafePageUrl(url) {
+    return /^https?:\/\//i.test(url || "");
+}
+
+/** Builds the image cards with DOM methods (no HTML strings), so titles and URLs can't inject markup. */
 function renderVisualAids(panel, visualAids, query) {
     const wrap = panel.querySelector("#visual-aids");
     if (!wrap) {
         return;
     }
 
-    if (!visualAids || visualAids.length === 0) {
-        wrap.innerHTML = "";
+    wrap.replaceChildren();
+    const items = (visualAids || []).filter((item) => isSafeImageUrl(item.imageUrl));
+    if (items.length === 0) {
         wrap.style.display = "none";
         return;
     }
 
-    const cards = visualAids
-        .map((item) => {
-            const safeTitle = (item.title || "Reference image").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-            const safeImageUrl = item.imageUrl || "";
-            const safePageUrl = item.pageUrl || "https://en.wikipedia.org";
-            const sourceLabel = item.kind === "ai-generated"
-                ? `AI generated (${AI_VISUAL_PROVIDER_NAME})`
-                : item.kind === "ai-generated-fallback"
-                    ? "AI generated (Pollinations fallback)"
-                    : item.kind === "video-thumbnail"
-                        ? "Video thumbnail"
-                        : "Source";
+    const heading = document.createElement("div");
+    heading.style.cssText = "font-size:12px; color:#64748b; margin:10px 0 8px;";
+    heading.textContent = `Images for: ${query}`;
 
-            return `
-                <div style="border:1px solid #e5e7eb; border-radius:8px; overflow:hidden; background:#fff;">
-                    <img src="${safeImageUrl}" alt="${safeTitle}" referrerpolicy="no-referrer" loading="lazy" style="width:100%; height:130px; object-fit:cover; display:block;" />
-                    <div style="padding:8px;">
-                        <div style="font-size:12px; color:#111827; margin-bottom:6px; line-height:1.3;">${safeTitle}</div>
-                        <a href="${safePageUrl}" target="_blank" rel="noopener noreferrer" style="font-size:11px; color:#2563eb; text-decoration:none;">${sourceLabel}</a>
-                    </div>
-                </div>
-            `;
-        })
-        .join("");
+    const grid = document.createElement("div");
+    grid.style.cssText = "display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:8px;";
 
+    for (const item of items) {
+        const card = document.createElement("div");
+        card.style.cssText = "border:1px solid #e5e7eb; border-radius:8px; overflow:hidden; background:#fff;";
+
+        const img = document.createElement("img");
+        img.src = item.imageUrl;
+        img.alt = item.title || "Reference image";
+        img.loading = "lazy";
+        img.referrerPolicy = "no-referrer";
+        img.style.cssText = "width:100%; height:130px; object-fit:cover; display:block;";
+
+        const body = document.createElement("div");
+        body.style.cssText = "padding:8px;";
+        const title = document.createElement("div");
+        title.style.cssText = "font-size:12px; color:#111827; margin-bottom:6px; line-height:1.3;";
+        title.textContent = item.title || "Reference image";
+
+        const link = document.createElement("a");
+        link.href = isSafePageUrl(item.pageUrl) ? item.pageUrl : "https://en.wikipedia.org";
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.style.cssText = "font-size:11px; color:#2563eb; text-decoration:none;";
+        link.textContent = item.kind === "ai-generated" ? "AI generated (OpenAI)" : item.kind === "video-thumbnail" ? "Video thumbnail" : "Wikipedia";
+
+        body.append(title, link);
+        card.append(img, body);
+        grid.appendChild(card);
+    }
+
+    wrap.append(heading, grid);
     wrap.style.display = "block";
-    wrap.innerHTML = `
-        <div style="font-size:12px; color:#64748b; margin:10px 0 8px;">Visual aids for: ${query}</div>
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:8px;">${cards}</div>
-    `;
 }
 
 async function updateVisualAids(panel, userQuestion, selectedText, contextBundle, answerText) {
@@ -1033,20 +1066,25 @@ async function updateVisualAids(panel, userQuestion, selectedText, contextBundle
         return;
     }
 
+    // Images are off unless turned on in settings, because they send a search phrase to Wikipedia.
+    const status = await getExtensionStatus();
     const query = buildVisualSearchQuery(userQuestion, selectedText, contextBundle);
-    if (!query) {
-        wrap.innerHTML = "";
+    if (!status.showImages || !query) {
+        wrap.replaceChildren();
         wrap.style.display = "none";
         return;
     }
 
     wrap.style.display = "block";
-    wrap.innerHTML = `<div style="font-size:12px; color:#64748b; margin-top:8px;">Finding helpful images...</div>`;
+    const loading = document.createElement("div");
+    loading.style.cssText = "font-size:12px; color:#64748b; margin-top:8px;";
+    loading.textContent = "Finding helpful images...";
+    wrap.replaceChildren(loading);
 
     try {
         const aids = [];
 
-        const aiVisual = await buildAiGeneratedVisualAidSmart(query, answerText);
+        const aiVisual = await buildAiGeneratedVisualAid(query, answerText);
         if (aiVisual) {
             aids.push(aiVisual);
         }
@@ -1072,7 +1110,7 @@ async function updateVisualAids(panel, userQuestion, selectedText, contextBundle
 
         renderVisualAids(panel, aids, query);
     } catch (_error) {
-        wrap.innerHTML = "";
+        wrap.replaceChildren();
         wrap.style.display = "none";
     }
 }
@@ -1094,6 +1132,7 @@ function buildPanelHtml() {
 
             <div style="padding:14px; border-radius:22px; background:linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(244,244,245,0.98) 100%); border:1px solid rgba(203,213,225,0.75); box-shadow:inset 0 1px 0 rgba(255,255,255,0.9);">
                 <div style="font-size:12px; color:#64748b; margin-bottom:10px; font-weight:600;">Choose AI</div>
+                <div id="provider-note" style="font-size:11.5px; color:#94a3b8; margin:-4px 0 10px;"></div>
                 <div id="ask-ai-provider-row" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
             </div>
 
@@ -1108,8 +1147,7 @@ function buildPanelHtml() {
 
                 <div style="display:flex; gap:8px; margin-bottom:10px;">
                     <button id="ask" style="flex:1; padding:13px; background:linear-gradient(135deg, #09090b 0%, #3f3f46 100%); color:#fff; border:none; border-radius:16px; cursor:pointer; font-size:14px; font-weight:700; box-shadow:0 14px 26px rgba(9,9,11,0.24);">Ask AI</button>
-                    <button id="copy" style="padding:11px 14px; background:#fff; color:#111827; border:1px solid #d1d5db; border-radius:16px; cursor:pointer; font-size:14px;">Copy</button>
-                    <button id="open-site" style="padding:11px 14px; background:#fff; color:#111827; border:1px solid #d1d5db; border-radius:16px; cursor:pointer; font-size:14px;">Open Site</button>
+                    <button id="copy" title="Copy your question with the page context" style="padding:11px 14px; background:#fff; color:#111827; border:1px solid #d1d5db; border-radius:16px; cursor:pointer; font-size:14px;">Copy prompt</button>
                 </div>
 
                 <div id="history-count" style="font-size:11px; color:#94a3b8;"></div>
@@ -1117,7 +1155,7 @@ function buildPanelHtml() {
 
             <div style="padding:14px; border-radius:22px; background:#ffffff; border:1px solid rgba(203,213,225,0.8); box-shadow:0 10px 28px rgba(15,23,42,0.06); flex:1;">
                 <div style="font-size:12px; color:#64748b; margin-bottom:8px; font-weight:600;">Answer</div>
-                <div id="response" style="padding:14px; background:#f8fafc; color:#111827; border:1px solid #dbe5f1; border-radius:18px; white-space:pre-wrap; word-wrap:break-word; line-height:1.5; min-height:120px;"></div>
+                <div id="response" class="answer" aria-live="polite" style="padding:14px; background:#f8fafc; color:#111827; border:1px solid #dbe5f1; border-radius:18px; word-wrap:break-word; line-height:1.5; min-height:120px;"></div>
                 <div id="visual-aids" style="display:none; margin-top:12px;"></div>
             </div>
         </div>
@@ -1155,7 +1193,9 @@ function renderProviderButtons(panel) {
     Object.keys(PROVIDERS).forEach((key) => {
         const provider = PROVIDERS[key];
         const button = document.createElement("button");
-        button.innerText = provider.label;
+        button.type = "button";
+        button.innerText = key === "here" && extensionStatus?.providerName ? `${provider.label} · ${extensionStatus.providerName}` : provider.label;
+        button.setAttribute("aria-pressed", String(key === activeProvider));
         button.dataset.provider = key;
             button.style.padding = "9px 13px";
         button.style.borderRadius = "999px";
@@ -1170,9 +1210,17 @@ function renderProviderButtons(panel) {
             activeProvider = key;
             renderProviderButtons(panel);
         };
+        button.style.fontFamily = "inherit";
 
         row.appendChild(button);
     });
+
+    const note = panel.querySelector("#provider-note");
+    if (note) {
+        note.innerText = activeProvider === "here"
+            ? (extensionStatus?.model ? `Answers in this panel using ${extensionStatus.model}.` : "Answers in this panel using your API key.")
+            : `Opens ${PROVIDERS[activeProvider].label} in a new tab with your question and the page context.`;
+    }
 }
 
 function panelWidth() {
@@ -1206,18 +1254,52 @@ function applyPanelShellStyle(panel) {
     panel.style.backdropFilter = "blur(18px)";
 }
 
-function openProviderSite(providerKey, prompt) {
-    let url = PROVIDERS[providerKey].siteUrl;
-
-    if (providerKey === "chatgpt") {
-        url = `https://chatgpt.com/?q=${encodeURIComponent(prompt)}`;
+/** The address to open for a provider: with the prompt in it when the site supports that and it isn't too long. */
+function buildProviderUrl(providerKey, prompt) {
+    const provider = PROVIDERS[providerKey];
+    if (provider.queryUrl) {
+        const url = provider.queryUrl + encodeURIComponent(prompt);
+        if (url.length <= MAX_QUERY_URL_LENGTH) {
+            return { url, prefilled: true };
+        }
     }
+    return { url: provider.siteUrl, prefilled: false };
+}
 
-    if (providerKey === "perplexity") {
-        url = `https://www.perplexity.ai/search?q=${encodeURIComponent(prompt)}`;
+async function copyText(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch (_error) {
+        return false;
     }
+}
 
+/** Opens another AI site with the question. The prompt is also copied, so it can be pasted if the site ignores ?q=. */
+async function openProviderSite(providerKey, prompt) {
+    const { url, prefilled } = buildProviderUrl(providerKey, prompt);
+    const copied = await copyText(prompt);
     window.open(url, "_blank", "noopener,noreferrer");
+
+    const label = PROVIDERS[providerKey].label;
+    if (prefilled) {
+        return `Opened ${label} with your question.${copied ? " It's also copied, in case the box is empty." : ""}`;
+    }
+    return copied
+        ? `Opened ${label}. Your question and the page context are copied, so paste them into the chat box (Ctrl+V or Cmd+V).`
+        : `Opened ${label}. Copying didn't work here, so use "Copy prompt" and paste it there.`;
+}
+
+function showSetupMessage(responseBox, message) {
+    responseBox.replaceChildren();
+    const text = document.createElement("p");
+    text.textContent = message;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Open settings";
+    button.style.cssText = "margin-top:4px; padding:8px 14px; border-radius:12px; border:0; background:#18181b; color:#fff; cursor:pointer; font:inherit;";
+    button.onclick = () => sendRuntimeMessage({ type: "OPEN_SETTINGS" });
+    responseBox.append(text, button);
 }
 
 function askProvider(panel) {
@@ -1231,16 +1313,17 @@ function askProvider(panel) {
         return;
     }
 
-    if (!isExtensionRuntimeAvailable() && activeProvider === "chatgpt") {
+    if (!isExtensionRuntimeAvailable() && activeProvider === "here") {
         responseBox.innerText = getExtensionUnavailableMessage();
         return;
     }
 
-    // For non-ChatGPT providers, open their site with question + context
-    if (activeProvider !== "chatgpt") {
+    // Other AI sites: open them with the question and context.
+    if (activeProvider !== "here") {
         const fullPrompt = buildApiPrompt(userQuestion, currentSelection, currentContext);
-        responseBox.innerText = `Opening ${PROVIDERS[activeProvider].label} with your question...`;
-        openProviderSite(activeProvider, fullPrompt);
+        openProviderSite(activeProvider, fullPrompt).then((message) => {
+            responseBox.innerText = message;
+        });
         return;
     }
 
@@ -1249,7 +1332,7 @@ function askProvider(panel) {
     responseBox.innerText = "";
     const visualAidsBox = panel.querySelector("#visual-aids");
     if (visualAidsBox) {
-        visualAidsBox.innerHTML = "";
+        visualAidsBox.replaceChildren();
         visualAidsBox.style.display = "none";
     }
 
@@ -1265,11 +1348,17 @@ function askProvider(panel) {
 
         if (!response || !response.ok) {
             const msg = (response && response.error) || "Unknown error";
-            responseBox.innerText = `Error: ${msg}`;
+            if (response && response.needsSetup) {
+                showSetupMessage(responseBox, msg);
+            } else {
+                responseBox.innerText = `Error: ${msg}`;
+            }
             return;
         }
 
-        responseBox.innerText = response.answer;
+        // The answer is Markdown; the renderer escapes everything before formatting it.
+        responseBox.innerHTML = AskAIMarkdown.render(response.answer);
+        responseBox.scrollIntoView({ behavior: "smooth", block: "start" });
 
         updateVisualAids(panel, userQuestion, currentSelection, currentContext, response.answer);
 
@@ -1289,7 +1378,7 @@ function attachEscapeHandler() {
 
     document.addEventListener("keydown", (event) => {
         if (event.key === "Escape") {
-            const panel = document.getElementById("ask-ai-panel");
+            const panel = getPanel();
             if (panel) {
                 panel.remove();
             }
@@ -1300,7 +1389,7 @@ function attachEscapeHandler() {
 }
 
 function openPanel() {
-    let panel = document.getElementById("ask-ai-panel");
+    let panel = getPanel();
 
     if (!panel) {
         panel = document.createElement("div");
@@ -1311,13 +1400,17 @@ function openPanel() {
         panel.style.zIndex = "2147483647";
         panel.style.color = "#111827";
         panel.style.overflowY = "auto";
-        panel.style.fontFamily = "Segoe UI, sans-serif";
+        panel.style.fontFamily = "Segoe UI, system-ui, -apple-system, sans-serif";
+        panel.style.fontSize = "14px";
+        panel.style.lineHeight = "1.45";
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-label", "Ask AI");
         panel.style.padding = "16px";
         panel.style.boxSizing = "border-box";
         applyPanelShellStyle(panel);
 
         panel.innerHTML = buildPanelHtml();
-        document.body.appendChild(panel);
+        getUiRoot().appendChild(panel);
 
         panel.querySelector("#ask-ai-close").onclick = () => {
             panel.remove();
@@ -1340,22 +1433,18 @@ function openPanel() {
             const fullPrompt = userQuestion
                 ? buildApiPrompt(userQuestion, currentSelection, currentContext)
                 : buildApiPrompt("Explain this", currentSelection, currentContext);
-            try {
-                await navigator.clipboard.writeText(fullPrompt);
-                responseBox.innerText = "Full prompt copied.";
-            } catch (_error) {
-                responseBox.innerText = "Could not copy automatically.";
-            }
+            responseBox.innerText = (await copyText(fullPrompt)) ? "Prompt copied, with the page context." : "Could not copy automatically on this page.";
         };
 
-        panel.querySelector("#open-site").onclick = () => {
-            const userQuestion = panel.querySelector("#prompt").value.trim() || "Explain this";
-            const fullPrompt = buildApiPrompt(userQuestion, currentSelection, currentContext);
-            openProviderSite(activeProvider, fullPrompt);
-        };
+        panel.querySelector("#prompt").addEventListener("keydown", (event) => {
+            if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault();
+                askProvider(panel);
+            }
+        });
 
         window.addEventListener("resize", () => {
-            const currentPanel = document.getElementById("ask-ai-panel");
+            const currentPanel = getPanel();
             if (currentPanel) {
                 applyPanelShellStyle(currentPanel);
             }
@@ -1365,11 +1454,36 @@ function openPanel() {
         attachEscapeHandler();
     }
 
-    panel.querySelector("#question").innerText = "Selected text:\n" + currentSelection;
+    panel.querySelector("#question").innerText = currentSelection;
     panel.querySelector("#prompt").value = "";
     panel.querySelector("#prompt").focus();
     renderProviderButtons(panel);
     updateContextMode(panel);
 
+    // Settings may have changed since the last time the panel opened.
+    getExtensionStatus(true).then((status) => {
+        renderProviderButtons(panel);
+        if (!status.hasKey && activeProvider === "here") {
+            showSetupMessage(panel.querySelector("#response"), "Add an API key in settings to get answers here, or pick ChatGPT, Claude, Gemini or Perplexity above to ask on their site.");
+        }
+    });
+
     removeAskButton();
+}
+
+// For unit tests (ignored by Chrome).
+if (typeof module !== "undefined") {
+    module.exports = {
+        buildApiPrompt,
+        buildProviderUrl,
+        detectSiteProfile,
+        isFullPageIntent,
+        truncateText,
+        normalizeText,
+        renderVisualAids,
+        isSafeImageUrl,
+        PROVIDERS,
+        MAX_FINAL_PROMPT_CHARS,
+        MAX_QUERY_URL_LENGTH
+    };
 }

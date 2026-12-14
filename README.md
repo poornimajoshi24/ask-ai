@@ -25,19 +25,29 @@ This friction shows up constantly when studying with LLMs, reading long articles
    - **YouTube** → timestamp + transcript cues
    - **Articles** → DOM blocks + heading inference
 3. **Ask** — Your question, along with the extracted context, is structured into a clean, bounded prompt.
-4. **Route** — The query is sent to your LLM of choice:
-   - **ChatGPT** — answered in-panel via API
-   - **Claude / Gemini / Perplexity** — prefilled handoff to the respective platform
+4. **Route** — Pick where the answer comes from:
+   - **Answer here** — answered inside the panel with your own Groq or OpenAI API key, formatted as Markdown
+   - **ChatGPT / Claude / Perplexity** — opens the site with your question and the page context already filled in
+   - **Gemini** — opens Gemini with the prompt copied, ready to paste (Gemini doesn't accept a prefilled question)
 
-A `MutationObserver` keeps track of dynamic page content, and a rolling context window (last *N* turns) keeps prompts relevant without ballooning in size.
+The page is read again at the moment you ask, so the context includes the latest messages or content. The last 5 exchanges are remembered, and every prompt is capped (about 18,000 characters) so it stays relevant without ballooning in size.
+
+### Privacy and safety
+
+- Your API key is stored only in this browser (`chrome.storage.local`) and sent only to your AI provider; web pages never see it.
+- The panel lives in a closed Shadow DOM, so websites can't restyle or read it, and the extension doesn't inject any CSS into the pages you visit.
+- AI answers are HTML-escaped before Markdown formatting, so a response can't inject scripts or markup.
+- Images are off by default. If you turn them on, a short search phrase goes to Wikipedia; AI-generated images are a separate opt-in (OpenAI keys only, paid per image).
 
 ---
 
 ## Tech Stack
 
-- **Extension:** Chrome Extension APIs, JavaScript
-- **Context Extraction:** DOM Parsing, MutationObserver
-- **Integration:** Multi-provider LLM routing (ChatGPT, Claude, Gemini, Perplexity)
+- **Extension:** Chrome Extension Manifest V3 (service worker, content script, options page), JavaScript
+- **Context Extraction:** DOM parsing with site-specific rules (LLM chats, YouTube, articles)
+- **AI:** OpenAI-compatible chat API (Groq or OpenAI), plus handoff to ChatGPT, Claude, Gemini and Perplexity
+- **UI isolation:** Shadow DOM
+- **Tests:** Jest + jsdom, GitHub Actions CI
 
 ---
 
@@ -73,13 +83,33 @@ Getting "scooped" twice was a good, humbling lesson: the underlying problem (con
 
 ```bash
 git clone https://github.com/poornimajoshi24/ask-ai.git
-cd ask-ai
 ```
 
-1. Open `chrome://extensions` in Chrome
-2. Enable **Developer mode**
-3. Click **Load unpacked** and select the `ask-ai` folder
-4. Copy `config.example.js` to `config.js` and add your API key(s)
+1. Open `chrome://extensions` in Chrome.
+2. Turn on **Developer mode** (top right).
+3. Click **Load unpacked** and select the `ask-ai` folder.
+4. The settings page opens. Paste an API key and click **Save**, then **Test connection**.
+   - Groq keys (`gsk_...`) are free at [console.groq.com](https://console.groq.com/keys) and use `openai/gpt-oss-120b` by default.
+   - OpenAI keys (`sk-...`) use `gpt-4o-mini` by default.
+   - You can set another model, or any OpenAI-compatible endpoint, in the same page.
+5. Reload any open tabs, highlight some text, and click **Ask AI**.
+
+Clicking the toolbar icon opens the settings again. Without a key, you can still use the ChatGPT, Claude, Gemini and Perplexity handoffs.
+
+## Development
+
+```bash
+npm install
+npm test        # Jest: Markdown safety, provider routing, prompt limits, image cards, manifest
+npm run zip     # packages the extension for the Chrome Web Store
+```
+
+| File | What it does |
+| --- | --- |
+| `content.js` | Runs on web pages: selection button, context extraction, the panel |
+| `background.js` | Service worker: calls the AI provider with the key from settings |
+| `markdown.js` | Small, escaping Markdown renderer for answers |
+| `options.html` / `options.js` | Settings page |
 
 ---
 

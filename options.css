@@ -1,0 +1,60 @@
+:root {
+  --ink: #0f172a;
+  --muted: #64748b;
+  --line: #e2e8f0;
+  --bg: #f4f4f5;
+  --card: #ffffff;
+  --accent: #18181b;
+  --good: #15803d;
+  --bad: #b91c1c;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+main { max-width: 640px; margin: 40px auto; padding: 0 20px; }
+header { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; }
+header img { border-radius: 12px; }
+h1 { margin: 0; font-size: 24px; letter-spacing: -0.3px; }
+header p { margin: 4px 0 0; color: var(--muted); }
+section {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 20px;
+  margin-bottom: 16px;
+}
+h2 { margin: 0 0 14px; font-size: 15px; }
+label { display: block; font-weight: 600; margin: 14px 0 6px; }
+label:first-of-type { margin-top: 0; }
+.optional { font-weight: 400; color: var(--muted); }
+input[type="password"], input[type="text"], input[type="url"] {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  font: inherit;
+  background: #f8fafc;
+}
+input:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.row { display: flex; gap: 8px; }
+.hint { margin: 6px 0 0; color: var(--muted); font-size: 12.5px; }
+.hint.good { color: var(--good); }
+details { margin-top: 14px; }
+summary { cursor: pointer; color: var(--muted); }
+.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 500; margin: 0 0 14px; cursor: pointer; }
+.check input { margin-top: 4px; }
+.check small { color: var(--muted); font-weight: 400; }
+.actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+button { font: inherit; border-radius: 12px; padding: 10px 16px; cursor: pointer; }
+.primary { background: var(--accent); color: #fff; border: 0; font-weight: 600; }
+.ghost { background: #fff; border: 1px solid #cbd5e1; color: var(--ink); }
+button:disabled { opacity: 0.6; cursor: wait; }
+#status { font-size: 13px; }
+#status.good { color: var(--good); }
+#status.bad { color: var(--bad); }
+.privacy { color: var(--muted); font-size: 12.5px; margin-top: 18px; }
+code { font-size: 12px; background: #f1f5f9; padding: 1px 5px; border-radius: 6px; }
